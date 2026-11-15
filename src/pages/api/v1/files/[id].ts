@@ -185,7 +185,6 @@ export const PUT: APIRoute = async (context): Promise<Response> => {
             `Unsupported file type: uploads must be one of ${INLINE_SAFE_CONTENT_TYPES.join(", ")}`
         )
     }
-    const uploader = locals.identity ? String(locals.identity.id) : null
     // optional crop instruction carried in the multipart fields (absent = centered portrait)
     const crop = parseCropFromForm(form)
     if (crop instanceof Error) {
@@ -194,7 +193,7 @@ export const PUT: APIRoute = async (context): Promise<Response> => {
     try {
         // reading the upload's bytes can throw if the client aborts mid-stream; keep it inside the try
         const bytes = await file.arrayBuffer()
-        await replaceFile(context.locals.cfContext, key, bytes, content_type, uploader, alt, crop)
+        await replaceFile(context.locals.cfContext, key, bytes, content_type, alt, crop)
         return constructResponse(request, null, 204)
     } catch (error) {
         if (error instanceof R2CapacityError) {
