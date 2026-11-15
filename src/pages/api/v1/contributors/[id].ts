@@ -36,7 +36,6 @@ import {
 } from "../../../../lib/api/http"
 import { auth_check } from "../../../../lib/public/authservice"
 import {
-    deleteContributor,
     getContributor,
     updateContributor,
     updateContributorPartial,
@@ -50,7 +49,7 @@ import {
 import { authEnabled } from "../../../../lib/api/environment"
 import { generateFallbackEmail, resolveIdentityEmail } from "../../../../lib/api/fallback"
 import { extractUploadedFileKey, getFileMeta } from "../../../../lib/api/files"
-import { writeWithLoginEmail } from "../../../../lib/public/usermgmt"
+import { deleteUserRecord, writeWithLoginEmail } from "../../../../lib/public/usermgmt"
 
 /**
  * GET /api/v1/contributors/[id]
@@ -292,11 +291,12 @@ export const PATCH: APIRoute = async (context): Promise<Response> => {
 
 /**
  * DELETE /api/v1/contributors/[id]
- * Deletes the contributor record for the specified contributor ID
+ * Deletes the contributor record for the specified contributor ID and removes its email from Cloudflare Access
  *
  * Permissions required: *admin*
  *
- * Meta: none
+ * Query parameters: optional
+ *  - accesssync: {boolean} if true (default), the identity email is removed from Cloudflare Access
  * Body: none
  *
  * @param context - the Astro API context
@@ -318,9 +318,13 @@ export const DELETE: APIRoute = async (context): Promise<Response> => {
     if (locals.identity?.id === state_id) {
         return constructResponse(request, null, 403, "Self-deletion is not implemented")
     }
+    const api_request = await parseAPIRequest(request, ["accesssync"])
+    if (api_request instanceof Error) {
+        return constructResponse(request, null, 400, api_request.message)
+    }
     // the delete operation will succeed even if the record doesn't exist, so don't need to verify existence to ensure idempotency
     try {
-        await deleteContributor(context.locals.cfContext, state_id)
+        await deleteUserRecord(context.locals.cfContext, state_id, api_request.meta?.accesssync !== false)
         return constructResponse(request, null, 204)
     } catch (error) {
         if (error instanceof LastAdminError) {

@@ -32,7 +32,13 @@ vi.mock("../src/lib/api/access_iam_mgmt", () => ({
 import { exec_string, getRecord, CONTRIBUTOR } from "../src/lib/api/d1.ts"
 import { addContributor } from "../src/lib/api/db_contributor.ts"
 import { _changeLoginEmail, createUser } from "../src/lib/public/usermgmt.ts"
-import { PATCH as contributorPATCH, PUT as contributorPUT } from "../src/pages/api/v1/contributors/[id].ts"
+import {
+    DELETE as contributorDELETE,
+    PATCH as contributorPATCH,
+    PUT as contributorPUT
+} from "../src/pages/api/v1/contributors/[id].ts"
+import { POST as identityPOST } from "../src/pages/api/v1/identity.ts"
+import { env } from "cloudflare:workers"
 
 // mirrors the contributors table in d1.ts
 const contributors_ddl = `
@@ -85,18 +91,38 @@ async function seed(name: string, in_access = true): Promise<number> {
     )
 }
 
-function contributorRequest(method: "PUT" | "PATCH", id: number, body: object, flags: Record<string, boolean>) {
-    const url = new URL(`https://localhost/api/v1/contributors/${id}`)
+function apiRequest(path: string, method: string, body: unknown, flags: Record<string, boolean> = {}) {
+    const url = new URL(`https://localhost${path}`)
     for (const [key, value] of Object.entries(flags)) url.searchParams.set(key, String(value))
+    return new Request(url, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body)
+    })
+}
+
+function contributorRequest(
+    method: "PUT" | "PATCH" | "DELETE",
+    id: number,
+    body: object | undefined,
+    flags: Record<string, boolean>
+) {
     return {
         params: { id: String(id) },
-        request: new Request(url, {
-            method,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify([body])
-        }),
+        request: apiRequest(`/api/v1/contributors/${id}`, method, body === undefined ? undefined : [body], flags),
         locals: { cfContext: createExecutionContext(), identity: admin_identity }
     } as any
+}
+
+function addIdentityRequest(email: string) {
+    return {
+        request: apiRequest("/api/v1/identity", "POST", [{ email }]),
+        locals: { cfContext: createExecutionContext(), identity: admin_identity }
+    } as any
+}
+
+async function hasRecord(id: number): Promise<boolean> {
+    return (await getRecord(CONTRIBUTOR, id)).results.length > 0
 }
 
 function patchEmail(id: number, identity_email: string | null, flags: Record<string, boolean> = {}) {
@@ -272,5 +298,79 @@ describe("createUser undoes its Access addition when the record insert fails", (
         await withCtx((ctx) => createUser(ctx, admin_identity, false, "newbie@example.com", "newbie", null, null))
 
         expect(access.users.has("newbie@example.com")).toBe(true)
+    })
+})
+
+describe("no user is left in Access without a way to get a record", () => {
+    async function withSelfEnroll<T>(value: boolean, fn: () => T | Promise<T>): Promise<T> {
+        const settable = env as { API_USER_SELFENROLL: boolean }
+        const original = settable.API_USER_SELFENROLL
+        settable.API_USER_SELFENROLL = value
+        try {
+            return await fn()
+        } finally {
+            settable.API_USER_SELFENROLL = original
+        }
+    }
+
+    it("POST /identity without enroll refuses a recordless email while self-enrollment is off", async () => {
+        const response = await withSelfEnroll(false, () => identityPOST(addIdentityRequest("nobody@example.com")))
+
+        expect(response.status).toBe(400)
+        expect(access.add_user).not.toHaveBeenCalled()
+    })
+
+    it("POST /identity without enroll links an unlinked contributor", async () => {
+        await seed("relink", false)
+        const response = await withSelfEnroll(false, () => identityPOST(addIdentityRequest("relink@example.com")))
+
+        expect(response.status).toBe(201)
+        expect(access.users.has("relink@example.com")).toBe(true)
+    })
+
+    it("POST /identity without enroll admits a recordless email while self-enrollment is on", async () => {
+        const response = await withSelfEnroll(true, () => identityPOST(addIdentityRequest("selfer@example.com")))
+
+        expect(response.status).toBe(201)
+        expect(access.users.has("selfer@example.com")).toBe(true)
+    })
+
+    it("createUser finishes an email already in Access", async () => {
+        access.users.add("stranded@example.com")
+        await withCtx((ctx) => createUser(ctx, admin_identity, false, "stranded@example.com", "stranded", null, null))
+
+        expect(access.add_user).not.toHaveBeenCalled()
+        expect(access.users.has("stranded@example.com")).toBe(true)
+    })
+
+    it("createUser keeps a pre-existing Access entry when the insert fails", async () => {
+        await seed("taken-name-3")
+        access.users.add("stranded-2@example.com")
+
+        await expect(
+            withCtx((ctx) =>
+                createUser(ctx, admin_identity, false, "stranded-2@example.com", "taken-name-3", null, null)
+            )
+        ).rejects.toThrow()
+        expect(access.users.has("stranded-2@example.com")).toBe(true)
+        expect(access.remove_user).not.toHaveBeenCalled()
+    })
+
+    it("DELETE /contributors/[id] removes the Access entry", async () => {
+        const id = await seed("deleted")
+        const response = await contributorDELETE(contributorRequest("DELETE", id, undefined, {}))
+
+        expect(response.status).toBe(204)
+        expect(await hasRecord(id)).toBe(false)
+        expect(access.users.has("deleted@example.com")).toBe(false)
+    })
+
+    it("DELETE /contributors/[id] with accesssync=false keeps the Access entry", async () => {
+        const id = await seed("deleted-kept")
+        const response = await contributorDELETE(contributorRequest("DELETE", id, undefined, { accesssync: false }))
+
+        expect(response.status).toBe(204)
+        expect(await hasRecord(id)).toBe(false)
+        expect(access.users.has("deleted-kept@example.com")).toBe(true)
     })
 })

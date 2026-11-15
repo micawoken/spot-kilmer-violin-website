@@ -30,7 +30,7 @@ import { conferFrom, requires, filterValidRoles } from "../api/authorize"
 import { formatContribFromD1 } from "../api/common"
 import { CONTRIBUTOR, recordTypeAssertComplete, getRecord } from "../api/d1"
 import { _getPrimitiveCacheless } from "../api/database"
-import { addContributor, updateContributorPartial } from "../api/db_contributor"
+import { addContributor, deleteContributor, updateContributorPartial } from "../api/db_contributor"
 import { isFallbackEmail } from "../api/fallback"
 import { revokeApiTokensForContributor } from "../api/tokens"
 
@@ -149,16 +149,15 @@ export async function createUser(
         throw new Error("Unauthorized: insufficient permissions to create user")
     }
 
-    // verify that the user doesn't already exist in Access or the Contributor table
-    const access_info = await list_users()
-    if (isEmailInAccess(identity_email, access_info)) {
-        throw new Error("User already exists in Access; use finishUser()")
-    }
+    // an email already in Access without a record is finished here: the record is created and Access is
+    // left as it was
     if ((await _getPrimitiveCacheless(CONTRIBUTOR, "identity_email", identity_email)) !== null) {
         throw new Error("User already exists in Contributor table; use finishUser()")
     }
-    // enable authentication
-    await add_user(identity_email)
+    const in_access = isEmailInAccess(identity_email, await list_users())
+    if (!in_access) {
+        await add_user(identity_email)
+    }
     // provide authorization
     let new_roles: string[]
     if (confer) {
@@ -170,7 +169,41 @@ export async function createUser(
     try {
         await addContributor(ctx, new_contributor)
     } catch (error) {
+        if (in_access) {
+            throw error
+        }
         await undoAccessAdd(identity_email, error)
+    }
+}
+
+/**
+ * Whether a contributor record exists for an identity email
+ *
+ * @param {string} identity_email the identity email to look up
+ * @throws if the lookup fails
+ */
+export async function hasContributorRecord(identity_email: string): Promise<boolean> {
+    return (await _getPrimitiveCacheless(CONTRIBUTOR, "identity_email", identity_email)) !== null
+}
+
+/**
+ * Deletes a contributor record and, if accesssync, removes its identity email from Access
+ *
+ * @param {ExecutionContext} ctx The Cloudflare Workers execution context
+ * @param {number} id The id of the contributor to delete
+ * @param {boolean} accesssync Whether to remove the identity email from Access
+ * @throws if any step fails; a failure after the delete leaves the email in Access
+ */
+export async function deleteUserRecord(ctx: ExecutionContext, id: number, accesssync: boolean): Promise<void> {
+    const email = accesssync ? await idToEmail(id) : null
+    await deleteContributor(ctx, id)
+    if (email === null || isFallbackEmail(email)) {
+        return
+    }
+    try {
+        await remove_user(email)
+    } catch (error) {
+        throw new Error(`Deleted contributor ${id}, but removing ${email} from Access failed: ${errorMessage(error)}`)
     }
 }
 

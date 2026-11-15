@@ -26,6 +26,7 @@
  */
 
 import type { APIContext, APIRoute } from "astro"
+import { env } from "cloudflare:workers"
 import { parseAPIRequest, parseIdentityAddition } from "../../../lib/api/common"
 import { _constructHeaders, constructResponse, constructResponseErrorHook } from "../../../lib/api/http"
 import { list_users, add_user, remove_user } from "../../../lib/api/access_iam_mgmt"
@@ -35,6 +36,7 @@ import { roles } from "../../../lib/api/authorize"
 import { LastAdminError } from "../../../lib/api/db_contributor"
 import {
     createUser,
+    hasContributorRecord,
     removeUser,
     emailToId,
     elevateUser,
@@ -85,7 +87,8 @@ export const GET: APIRoute = async (context): Promise<Response> => {
  *
  * Body: required, JSON array of [{ email: string, enroll?: { confer: boolean, name: string, major?: string | null, class_year?: number | null } }]
  *  - enroll: if present, a contributor record is created to bypass the self-enrollment flow; confer sets whether
- *    the acting identity's conferrable permissions are conferred
+ *    the acting identity's conferrable permissions are conferred. Required while self-enrollment is off, unless
+ *    the email already has a contributor record
  *
  * @param context - the Astro API context
  * @returns a Response object
@@ -133,6 +136,15 @@ export const POST: APIRoute = async (context): Promise<Response> => {
                 class_year
             )
         } else {
+            // without self-enrollment, an Access-only user could sign in but never get a record
+            if (!env.API_USER_SELFENROLL && !(await hasContributorRecord(addition.email))) {
+                return constructResponse(
+                    request,
+                    null,
+                    400,
+                    "Bad request: self-enrollment is off, so a user without a contributor record must be added with enroll"
+                )
+            }
             await add_user(addition.email)
         }
         return constructResponse(request, null, 201)
