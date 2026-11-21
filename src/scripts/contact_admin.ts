@@ -26,9 +26,7 @@
 
 import { getTransactionElem } from "./interface"
 import { errorMessage } from "./common"
-
-/** Likely-spam score threshold */
-const SPAM_FILTER_THRESHOLD = 30
+import { LIKELY_SPAM_SCORE } from "../lib/public/spam-thresholds"
 
 async function extractErrorComment(response: Response): Promise<string> {
     try {
@@ -147,7 +145,7 @@ export function initContactAdmin(): void {
         spamFilter.addEventListener("change", () => {
             list.querySelectorAll<HTMLElement>(".contact-response").forEach((row) => {
                 const score = Number(row.dataset.spamScore ?? "0")
-                row.hidden = spamFilter.checked && score >= SPAM_FILTER_THRESHOLD
+                row.hidden = spamFilter.checked && score >= LIKELY_SPAM_SCORE
             })
         })
     }

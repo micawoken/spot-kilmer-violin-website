@@ -63,11 +63,19 @@ BEFORE INSERT ON contact_responses
 WHEN (SELECT COUNT(*) FROM contact_responses) >= 3
 BEGIN
     DELETE FROM contact_responses
-    WHERE response_id = (
-        SELECT response_id FROM contact_responses
-        WHERE read_at IS NOT NULL
-        ORDER BY entry_date ASC, response_id ASC
-        LIMIT 1
+    WHERE response_id = COALESCE(
+        (
+            SELECT response_id FROM contact_responses
+            WHERE read_at IS NOT NULL
+            ORDER BY entry_date ASC, response_id ASC
+            LIMIT 1
+        ),
+        (
+            SELECT response_id FROM contact_responses
+            WHERE read_at IS NULL AND spam_score >= 30
+            ORDER BY entry_date ASC, response_id ASC
+            LIMIT 1
+        )
     );
     SELECT CASE
         WHEN (SELECT COUNT(*) FROM contact_responses) >= 3
@@ -238,6 +246,32 @@ describe("atomic queue trigger", () => {
 
         const remaining = (await listContactResponses()).map((record) => record.id)
         expect(remaining).toEqual(expect.arrayContaining([first, second, third]))
+        expect(remaining).toHaveLength(3)
+    })
+
+    it("evicts the oldest likely-spam unread row when no row is read", async () => {
+        const clean = await addContactResponse(makeResponse({ name: "Clean", spam_score: 29 }))
+        const oldestSpam = await addContactResponse(makeResponse({ name: "Oldest spam", spam_score: 30 }))
+        const newerSpam = await addContactResponse(makeResponse({ name: "Newer spam", spam_score: 90 }))
+
+        const inserted = await addContactResponse(makeResponse({ name: "Inserted" }))
+
+        const remaining = (await listContactResponses()).map((record) => record.id)
+        expect(remaining).toEqual(expect.arrayContaining([clean, newerSpam, inserted]))
+        expect(remaining).not.toContain(oldestSpam)
+        expect(remaining).toHaveLength(3)
+    })
+
+    it("evicts a read row before a likely-spam unread row", async () => {
+        const spam = await addContactResponse(makeResponse({ name: "Spam", spam_score: 90 }))
+        const read = await addContactResponse(makeResponse({ name: "Read" }))
+        const unread = await addContactResponse(makeResponse({ name: "Unread" }))
+        await setContactResponseRead(read, true)
+
+        const inserted = await addContactResponse(makeResponse({ name: "Inserted" }))
+
+        const remaining = (await listContactResponses()).map((record) => record.id)
+        expect(remaining).toEqual(expect.arrayContaining([spam, unread, inserted]))
         expect(remaining).toHaveLength(3)
     })
 

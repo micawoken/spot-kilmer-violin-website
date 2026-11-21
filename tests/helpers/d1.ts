@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-const migrationStatementPattern = /CREATE TABLE[\s\S]*?\r?\n\);|CREATE INDEX[^\r\n]+;|CREATE TRIGGER[\s\S]*?\r?\nEND;/g
+const migrationStatementPattern =
+    /CREATE TABLE[\s\S]*?\r?\n\);|CREATE INDEX[^\r\n]+;|CREATE TRIGGER[\s\S]*?\r?\nEND;|DROP TRIGGER IF EXISTS [^\r\n]+;/g
 
 export async function applySqlMigration(database: D1Database, migration: string): Promise<void> {
     const statements = migration.match(migrationStatementPattern)
