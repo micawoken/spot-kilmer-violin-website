@@ -389,4 +389,15 @@ describe("no user is left in Access without a way to get a record", () => {
         expect(response.status).toBe(204)
         expect(await hasRecord(id)).toBe(false)
         expect(access.users.has("deleted-kept@example.com")).toBe(true)
-    })})
+    })
+
+    it("DELETE /contributors/[id] deletes nothing when the email can't be read", async () => {
+        const id = await seed("delete-outage")
+        vi.mocked(getRecord).mockRejectedValueOnce(new Error("D1 down"))
+        const response = await contributorDELETE(contributorRequest("DELETE", id, undefined, {}))
+
+        expect(response.status).toBe(500)
+        expect(await hasRecord(id)).toBe(true)
+        expect(access.users.has("delete-outage@example.com")).toBe(true)
+    })
+})
