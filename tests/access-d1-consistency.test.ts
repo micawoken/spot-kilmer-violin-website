@@ -29,9 +29,15 @@ vi.mock("../src/lib/api/access_iam_mgmt", () => ({
     list_users: access.list_users
 }))
 
+// pass-through spy so a test can fail one lookup
+vi.mock("../src/lib/api/d1", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("../src/lib/api/d1")>()
+    return { ...actual, getRecord: vi.fn(actual.getRecord) }
+})
+
 import { exec_string, getRecord, CONTRIBUTOR } from "../src/lib/api/d1.ts"
 import { addContributor } from "../src/lib/api/db_contributor.ts"
-import { _changeLoginEmail, createUser } from "../src/lib/public/usermgmt.ts"
+import { _changeLoginEmail, createUser, writeWithLoginEmail } from "../src/lib/public/usermgmt.ts"
 import { PATCH as contributorPATCH, PUT as contributorPUT } from "../src/pages/api/v1/contributors/[id].ts"
 
 // mirrors the contributors table in d1.ts
@@ -246,6 +252,17 @@ describe("contributor PUT/PATCH move the Access entry with identity_email", () =
         expect(await identityEmail(id)).toBe("put-linked-new@example.com")
         expect(access.users.has("put-linked-new@example.com")).toBe(true)
         expect(access.users.has("put-linked@example.com")).toBe(false)
+    })
+
+    it("aborts before writing when the current email can't be read", async () => {
+        const id = await seed("lookup-outage")
+        vi.mocked(getRecord).mockRejectedValueOnce(new Error("D1 down"))
+        const write = vi.fn(async () => undefined)
+
+        await expect(writeWithLoginEmail(id, "lookup-outage-new@example.com", write)).rejects.toThrow("D1 down")
+        expect(write).not.toHaveBeenCalled()
+        expect(access.add_user).not.toHaveBeenCalled()
+        expect(access.users.has("lookup-outage@example.com")).toBe(true)
     })
 })
 

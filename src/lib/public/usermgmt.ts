@@ -514,17 +514,14 @@ export async function emailToId(email: string): Promise<number | null> {
  *
  * @param {number} id the contributor ID of the user whose identity email is to be fetched
  * @returns the identity email corresponding to the contributor ID, or null if not found
+ * @throws if the lookup fails, so a caller syncing Access never mistakes an outage for a missing record
  */
 export async function idToEmail(id: number): Promise<string | null> {
-    try {
-        const contrib_data = await getRecord(CONTRIBUTOR, id)
-        if (contrib_data.results.length === 0) {
-            return null
-        }
-        return (contrib_data.results[0] as Record<string, string | number | null>).identity_email as string
-    } catch (error) {
+    const contrib_data = await getRecord(CONTRIBUTOR, id)
+    if (contrib_data.results.length === 0) {
         return null
     }
+    return (contrib_data.results[0] as Record<string, string | number | null>).identity_email as string
 }
 
 /**
