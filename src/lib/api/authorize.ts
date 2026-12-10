@@ -37,7 +37,6 @@ import { getRecord, getRecordSpecificProp, CONTRIBUTOR, recordTypeAssertComplete
 export const roles: Record<string, RoleProfile> = {
     reviewer: {
         overrides_lockout: true,
-        lockout_ignore_admin: true,
         user_activation: false,
         user_addition: false,
         conferrable: true,
@@ -48,7 +47,6 @@ export const roles: Record<string, RoleProfile> = {
     },
     userenroll: {
         overrides_lockout: false,
-        lockout_ignore_admin: false,
         user_activation: true,
         user_addition: true,
         conferrable: false,
@@ -59,7 +57,6 @@ export const roles: Record<string, RoleProfile> = {
     },
     siteeditor: {
         overrides_lockout: false,
-        lockout_ignore_admin: false,
         user_activation: false,
         user_addition: false,
         conferrable: false,
@@ -70,7 +67,6 @@ export const roles: Record<string, RoleProfile> = {
     },
     designer: {
         overrides_lockout: false,
-        lockout_ignore_admin: false,
         user_activation: false,
         user_addition: false,
         conferrable: false,
@@ -81,7 +77,6 @@ export const roles: Record<string, RoleProfile> = {
     },
     pagewriter: {
         overrides_lockout: false,
-        lockout_ignore_admin: false,
         user_activation: false,
         user_addition: false,
         // per doc: only the content-only role is inheritable (conferrable) between the two
@@ -93,7 +88,6 @@ export const roles: Record<string, RoleProfile> = {
     },
     submissions: {
         overrides_lockout: false,
-        lockout_ignore_admin: false,
         user_activation: false,
         user_addition: false,
         conferrable: false,
@@ -109,7 +103,6 @@ export const roles: Record<string, RoleProfile> = {
  */
 const PERMISSION_KEYS = [
     "overrides_lockout",
-    "lockout_ignore_admin",
     "user_activation",
     "user_addition",
     "conferrable",
@@ -415,6 +408,23 @@ export function canModify(record: CompositionRecord, acting_identity: Identity, 
         return true
     }
     return false
+}
+
+/**
+ * Whether the acting identity may delete a composition: a primary contributor or an admin. A lockout
+ * override role allows editing others' entries, not deleting them
+ *
+ * @param record - the composition record to delete
+ * @param acting_identity - the Identity object to review, assumed to be valid
+ * @param use_admin - whether to allow review of admin status
+ * @returns - whether the user is allowed to delete the record
+ */
+export function canDelete(record: CompositionRecord, acting_identity: Identity, use_admin: boolean = true): boolean {
+    if (use_admin && acting_identity?.admin) {
+        return true
+    }
+    const id = acting_identity?.id
+    return hasContributorId(id) && (record.contrib_primary_1 === id || record.contrib_primary_2 === id)
 }
 
 /**

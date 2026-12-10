@@ -39,6 +39,7 @@ import {
     attachCompositionNames,
     deleteComposition,
     getComposition,
+    getCompositionCacheless,
     updateComposition,
     updateCompositionPartial
 } from "../../../../lib/api/db_composition"
@@ -46,7 +47,7 @@ import {
     _stateTypeAssertCompleteComposition,
     _stateTypeAssertPartialComposition
 } from "../../../../lib/api/composition"
-import { canAct, canModify, withActingContributor } from "../../../../lib/api/authorize"
+import { canAct, canDelete, canModify, withActingContributor } from "../../../../lib/api/authorize"
 import { authEnabled } from "../../../../lib/api/environment"
 
 /**
@@ -138,9 +139,9 @@ export const PUT: APIRoute = async (context): Promise<Response> => {
     // validate authorization
     const auth_enabled = authEnabled(request)
     try {
-        const current_record = await getComposition(context.locals.cfContext, "composition_id", params.id!)
+        const current_record = await getCompositionCacheless("composition_id", params.id!)
         if (current_record === null) {
-            return constructResponse(request, null, 500, "Unknown state: get composition operation returned null")
+            return constructResponse(request, null, 404)
         }
         // verify acting identity is authorized to modify
         if (auth_enabled) {
@@ -217,9 +218,9 @@ export const PATCH: APIRoute = async (context): Promise<Response> => {
     // validate authorization
     const auth_enabled = authEnabled(request)
     try {
-        const current_record = await getComposition(context.locals.cfContext, "composition_id", params.id!)
+        const current_record = await getCompositionCacheless("composition_id", params.id!)
         if (current_record === null) {
-            return constructResponse(request, null, 500, "Unknown state: get composition operation returned null")
+            return constructResponse(request, null, 404)
         }
         if (auth_enabled) {
             if (!canModify(current_record, locals.identity!, api_request.meta?.elevate === true)) {
@@ -283,12 +284,12 @@ export const DELETE: APIRoute = async (context): Promise<Response> => {
     // validate authorization
     const auth_enabled = authEnabled(request)
     try {
-        const current_record = await getComposition(context.locals.cfContext, "composition_id", params.id!)
+        const current_record = await getCompositionCacheless("composition_id", params.id!)
         if (current_record === null) {
-            return constructResponse(request, null, 500, "Unknown state: get composition operation returned null")
+            return constructResponse(request, null, 404)
         }
         if (auth_enabled) {
-            if (!canModify(current_record, locals.identity!, api_request.meta?.elevate === true)) {
+            if (!canDelete(current_record, locals.identity!, api_request.meta?.elevate === true)) {
                 return constructResponse(
                     request,
                     null,
