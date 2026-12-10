@@ -15,14 +15,31 @@ vi.mock("../src/lib/api/environment", async (importOriginal) => {
 })
 
 import { POST } from "../src/pages/submit/contact"
+import { scoreSubmission } from "../src/lib/public/spam"
+import { DISCARD_SPAM_SCORE, LIKELY_SPAM_SCORE } from "../src/lib/public/spam-thresholds"
 
-const migration = Object.values(
-    import.meta.glob("../migrations/0001_contact_responses.sql", {
-        query: "?raw",
-        import: "default",
-        eager: true
-    })
-)[0] as string
+const migrations = Object.values(
+    import.meta.glob(
+        ["../migrations/0001_contact_responses.sql", "../migrations/0002_contact_queue_spam_eviction.sql"],
+        {
+            query: "?raw",
+            import: "default",
+            eager: true
+        }
+    )
+) as string[]
+
+const spamBody = "fuck http://a.example.test http://b.example.test http://c.example.test"
+
+async function fillQueueUnread(spamScore: (value: number) => number): Promise<void> {
+    const statement = env.DB_MAIN.prepare(
+        "INSERT INTO contact_responses (name, email, body, spam_score, entry_date, change_date) VALUES (?, ?, ?, ?, ?, ?);"
+    )
+    const rows = Array.from({ length: 500 }, (_, index) =>
+        statement.bind("Queued", "queued@example.test", "Waiting", spamScore(index + 1), index + 1, index + 1)
+    )
+    await env.DB_MAIN.batch(rows)
+}
 
 const validBody = {
     name: "Ada Lovelace",
@@ -55,7 +72,9 @@ async function submit(input: Request): Promise<Response> {
 beforeEach(async () => {
     environmentState.dbWriteEnabled = true
     await env.DB_MAIN.exec("DROP TABLE IF EXISTS contact_responses;")
-    await applySqlMigration(env.DB_MAIN, migration)
+    for (const migration of migrations) {
+        await applySqlMigration(env.DB_MAIN, migration)
+    }
     vi.stubGlobal(
         "fetch",
         vi.fn().mockImplementation(() => Promise.resolve(Response.json({ success: true })))
@@ -177,5 +196,35 @@ describe("POST /submit/contact", () => {
 
         expect((await submit(request(JSON.stringify(validBody)))).status).toBe(503)
         expect(await env.DB_MAIN.prepare("SELECT COUNT(*) AS count FROM contact_responses;").first("count")).toBe(500)
+    })
+
+    it("evicts the oldest likely-spam unread response when the queue is full", async () => {
+        await fillQueueUnread((value) => (value === 3 || value === 7 ? LIKELY_SPAM_SCORE : LIKELY_SPAM_SCORE - 1))
+
+        expect((await submit(request(JSON.stringify(validBody)))).status).toBe(200)
+        const remaining = await env.DB_MAIN.prepare(
+            "SELECT entry_date FROM contact_responses WHERE entry_date IN (3, 7) ORDER BY entry_date;"
+        ).all<{ entry_date: number }>()
+        expect(remaining.results.map((row) => row.entry_date)).toEqual([7])
+        expect(await env.DB_MAIN.prepare("SELECT COUNT(*) AS count FROM contact_responses;").first("count")).toBe(500)
+    })
+
+    it("discards a submission at the discard score without storing it, answering as if stored", async () => {
+        const fields = { ...validBody, body: spamBody }
+        expect(scoreSubmission({ ...fields, phone: "" }).score).toBeGreaterThanOrEqual(DISCARD_SPAM_SCORE)
+
+        const response = await submit(request(JSON.stringify(fields)))
+        expect(response.status).toBe(200)
+        expect(await env.DB_MAIN.prepare("SELECT COUNT(*) AS count FROM contact_responses;").first("count")).toBe(0)
+    })
+
+    it("stores a likely-spam submission below the discard score", async () => {
+        const fields = { ...validBody, body: "fuck this page" }
+        const { score } = scoreSubmission({ ...fields, phone: "" })
+        expect(score).toBeGreaterThanOrEqual(LIKELY_SPAM_SCORE)
+        expect(score).toBeLessThan(DISCARD_SPAM_SCORE)
+
+        expect((await submit(request(JSON.stringify(fields)))).status).toBe(200)
+        expect(await env.DB_MAIN.prepare("SELECT spam_score FROM contact_responses;").first("spam_score")).toBe(score)
     })
 })

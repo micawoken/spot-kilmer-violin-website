@@ -30,6 +30,7 @@ import { dbWriteEnabled } from "../../lib/api/environment"
 import { isValidEmail, isValidPhone } from "../../lib/api/validation"
 import { cleanText, normalizeUnicodeForm } from "../../lib/api/sanitize"
 import { scoreSubmission } from "../../lib/public/spam"
+import { DISCARD_SPAM_SCORE } from "../../lib/public/spam-thresholds"
 import { addContactResponse, ContactQueueFullError } from "../../lib/api/db_contact"
 import { constructResponse, constructResponseErrorHook } from "../../lib/api/http"
 import { readBoundedText, RequestBodyTooLargeError } from "../../lib/api/body"
@@ -53,6 +54,8 @@ interface ContactSubmitBody {
     hp_website: string
     turnstileToken: string
 }
+
+const SUBMIT_SUCCESS_MESSAGE = "Thank you. Your message has been received."
 
 const CONTACT_SUBMIT_KEYS: (keyof ContactSubmitBody)[] = [
     "name",
@@ -206,7 +209,7 @@ export const POST: APIRoute = async ({ request }): Promise<Response> => {
 
     // Silently accept honeypot submissions
     if (parsed.hp_website.trim() !== "") {
-        return submitResponse(request, json, 200, "Thank you. Your message has been received.")
+        return submitResponse(request, json, 200, SUBMIT_SUCCESS_MESSAGE)
     }
 
     // Verify Turnstile
@@ -253,6 +256,10 @@ export const POST: APIRoute = async ({ request }): Promise<Response> => {
 
     // Store advisory spam score
     const { score, flags } = scoreSubmission({ subject: subjectRaw, name, email, phone, body })
+    // Same reply as success, so the sender learns nothing
+    if (score >= DISCARD_SPAM_SCORE) {
+        return submitResponse(request, json, 200, SUBMIT_SUCCESS_MESSAGE)
+    }
 
     // Store response
     try {
@@ -279,5 +286,5 @@ export const POST: APIRoute = async ({ request }): Promise<Response> => {
         return submitResponse(request, false, 500, "The message could not be recorded. Please try again later.")
     }
 
-    return submitResponse(request, json, 200, "Thank you. Your message has been received.")
+    return submitResponse(request, json, 200, SUBMIT_SUCCESS_MESSAGE)
 }
