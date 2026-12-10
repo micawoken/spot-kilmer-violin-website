@@ -376,13 +376,12 @@ export async function addFile(
 }
 
 /**
- * Replaces an existing file's bytes, optimizing it when it is an image
+ * Replaces an existing file's bytes, optimizing it when it is an image; the original uploader keeps ownership
  *
  * @param {ExecutionContext} ctx - the Cloudflare Worker ExecutionContext
  * @param {string} key - the file key to replace; must already exist
  * @param {ArrayBuffer | Uint8Array} bytes - the new file bytes
  * @param {string} content_type - the new MIME type
- * @param {string | null} uploader - the contributor id performing the replacement, or null
  * @param {string} alt - the file's required alt text
  * @param {CropInstruction} [crop] - how to crop an image into a canonical shape; absent = centered portrait
  * @returns {Promise<FileMeta>} the stored file's metadata
@@ -394,7 +393,6 @@ export async function replaceFile(
     key: string,
     bytes: ArrayBuffer | Uint8Array,
     content_type: string,
-    uploader: string | null,
     alt: string,
     crop?: CropInstruction
 ): Promise<FileMeta> {
@@ -403,7 +401,7 @@ export async function replaceFile(
     if (existing === undefined) {
         throw new Error(`No file exists at key "${key}"`)
     }
-    return await _writeFile(ctx, key, bytes, content_type, uploader, alt, existing.size, crop)
+    return await _writeFile(ctx, key, bytes, content_type, existing.uploader, alt, existing.size, crop)
 }
 
 /**
