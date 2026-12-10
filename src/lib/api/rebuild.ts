@@ -99,18 +99,25 @@ export default async function rebuild(elevated: boolean = false) {
     if (remaining > 0) {
         throw new RebuildCooldownError(remaining)
     }
-    const cooldown_sec = cooldownSeconds(elevated)
-    // Record the trigger BEFORE calling the hook
-    await env.KV_DB_CACHE.put(REBUILD_TRIGGER_KEY, String(Date.now()), { expirationTtl: cooldown_sec + 60 })
-    // purge the D1 read cache so the build pulls fresh data instead of stale cache-api/KV entries
-    await purgeCacheAll()
-    const deploy_hook = deploy_hook_url + env.CF_DEPLOY_HOOK
-    const response = await fetch(deploy_hook, {
-        method: "POST"
-    })
-    if (!response.ok) {
-        // throw so the endpoint surfaces a 5xx
-        console.error("Failed to trigger rebuild:", response.statusText)
-        throw new Error(`Deploy hook responded ${response.status} ${response.statusText}`)
+    // Record the trigger BEFORE calling the hook. The key outlives the longest window, so an elevated
+    // rebuild still holds back the next standard one
+    const ttl_sec = Math.max(cooldownSeconds(false), cooldownSeconds(true)) + 60
+    await env.KV_DB_CACHE.put(REBUILD_TRIGGER_KEY, String(Date.now()), { expirationTtl: ttl_sec })
+    try {
+        // purge the D1 read cache so the build pulls fresh data instead of stale cache-api/KV entries
+        await purgeCacheAll()
+        const deploy_hook = deploy_hook_url + env.CF_DEPLOY_HOOK
+        const response = await fetch(deploy_hook, {
+            method: "POST"
+        })
+        if (!response.ok) {
+            // throw so the endpoint surfaces a 5xx
+            console.error("Failed to trigger rebuild:", response.statusText)
+            throw new Error(`Deploy hook responded ${response.status} ${response.statusText}`)
+        }
+    } catch (error) {
+        // no build started, so release the window
+        await env.KV_DB_CACHE.delete(REBUILD_TRIGGER_KEY)
+        throw error
     }
 }
